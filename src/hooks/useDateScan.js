@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { recognizeText } from '../utils/ocr.js'
-import { parseExpiryDate } from '../utils/parseDate.js'
+import { scanExpiryDate } from '../utils/ocr.js'
 
 const IDLE = { status: 'idle' }
 
@@ -25,7 +24,7 @@ export function useDateScan(onDetected) {
 
     setScan({ status: 'loading', stage: '準備中', progress: 0 })
     try {
-      const text = await recognizeText(file, {
+      const { date, texts } = await scanExpiryDate(file, {
         signal: controller.signal,
         onProgress: ({ stage, progress }) => {
           if (isActive()) setScan({ status: 'loading', stage, progress })
@@ -33,12 +32,12 @@ export function useDateScan(onDetected) {
       })
       if (!isActive()) return
 
-      const date = parseExpiryDate(text)
       if (date) {
         onDetected(date)
         setScan({ status: 'success', date })
       } else {
-        // 找不到日期時不動原本的期限欄位
+        // 找不到日期時不動原本的期限欄位；在主控台留下原始文字方便調整解析規則
+        console.info('OCR 未找到日期，辨識文字：', texts)
         setScan({ status: 'notFound' })
       }
     } catch (err) {
