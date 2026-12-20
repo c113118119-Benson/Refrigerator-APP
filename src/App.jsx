@@ -1,21 +1,49 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import AlertBanner from './components/AlertBanner.jsx'
 import CategoryTabs from './components/CategoryTabs.jsx'
+import GroupModal from './components/GroupModal.jsx'
 import ItemCard from './components/ItemCard.jsx'
 import ItemModal from './components/ItemModal.jsx'
 import { FILTERS } from './utils/constants.js'
 import { daysUntil } from './utils/date.js'
-import { createId, loadItems, saveItems } from './utils/storage.js'
+import {
+  addMember,
+  createGroup,
+  getActiveGroup,
+  isMultiMember,
+  joinGroup,
+  removeMember,
+  switchGroup,
+  updateGroup,
+} from './utils/groups.js'
+import { createId, loadData, saveData } from './utils/storage.js'
 
 export default function App() {
-  const [items, setItems] = useState(loadItems)
+  // { version, activeGroupId, groups }：每個群組各自有成員與物品清單
+  const [data, setData] = useState(loadData)
   const [filter, setFilter] = useState('全部')
   // null＝關閉；{ item: null }＝新增；{ item }＝編輯
   const [modal, setModal] = useState(null)
+  const [groupModalOpen, setGroupModalOpen] = useState(false)
 
   useEffect(() => {
-    saveItems(items)
-  }, [items])
+    saveData(data)
+  }, [data])
+
+  const activeGroup = getActiveGroup(data)
+  const items = activeGroup.items
+  const showOwner = isMultiMember(activeGroup)
+
+  // 只更新目前群組的物品，其他群組不受影響
+  const setItems = useCallback(
+    (updater) => setData((d) => updateGroup(d, d.activeGroupId, (g) => ({ ...g, items: updater(g.items) }))),
+    [],
+  )
+
+  const handleSwitchGroup = (groupId) => {
+    setData((d) => switchGroup(d, groupId))
+    setFilter('全部')
+  }
 
   // 固定依有效期限由近到遠排序（已過期的最前面），同一天再依名稱排序
   const sortedItems = useMemo(
@@ -59,6 +87,24 @@ export default function App() {
   }
 
   const closeModal = useCallback(() => setModal(null), [])
+  const closeGroupModal = useCallback(() => setGroupModalOpen(false), [])
+
+  // 群組管理：結果需要立即回傳給視窗顯示，因此以目前的 data 計算後再更新
+  const handleCreateGroup = (input) => {
+    const result = createGroup(data, input)
+    setData(result.data)
+    setFilter('全部')
+    return result.group
+  }
+
+  const handleJoinGroup = (code) => {
+    const result = joinGroup(data, code)
+    if (result.data !== data) {
+      setData(result.data)
+      setFilter('全部')
+    }
+    return result
+  }
 
   return (
     <div className="min-h-screen bg-slate-200">
@@ -70,6 +116,34 @@ export default function App() {
               <h1 className="text-xl font-bold tracking-wide text-slate-800">冰箱效期管家</h1>
               <p className="text-xs text-slate-400">共 {items.length} 項物品・依到期日排序</p>
             </div>
+          </div>
+
+          {/* 冰箱群組切換列 */}
+          <div className="mt-3 flex items-center gap-2 px-4">
+            <label className="relative min-w-0 flex-1">
+              <span className="sr-only">切換冰箱群組</span>
+              <select
+                value={activeGroup.id}
+                onChange={(e) => handleSwitchGroup(e.target.value)}
+                className="w-full appearance-none truncate rounded-xl bg-white py-2.5 pr-9 pl-3.5 text-sm font-semibold text-slate-700 shadow-sm ring-1 ring-slate-200 outline-none focus:ring-2 focus:ring-emerald-300"
+              >
+                {data.groups.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {isMultiMember(g) ? '👥' : '🧊'} {g.name}（{g.members.length} 人）
+                  </option>
+                ))}
+              </select>
+              <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs text-slate-400" aria-hidden="true">
+                ▼
+              </span>
+            </label>
+            <button
+              type="button"
+              onClick={() => setGroupModalOpen(true)}
+              className="shrink-0 rounded-xl bg-violet-500 px-3.5 py-2.5 text-sm font-semibold text-white shadow-sm shadow-violet-200 active:bg-violet-600"
+            >
+              👥 群組管理
+            </button>
           </div>
           <AlertBanner expiredCount={expiredCount} urgentCount={urgentCount} />
           <CategoryTabs value={filter} onChange={setFilter} counts={counts} />
@@ -89,6 +163,7 @@ export default function App() {
                   key={item.id}
                   item={item}
                   days={days}
+                  showOwner={showOwner}
                   onOpen={() => setModal({ item })}
                   onChangeQuantity={(delta) => changeQuantity(item.id, delta)}
                   onRemove={() => removeItem(item.id)}
@@ -115,8 +190,21 @@ export default function App() {
         <ItemModal
           key={modal.item?.id ?? 'new'}
           item={modal.item}
+          members={activeGroup.members}
+          showOwner={showOwner}
           onClose={closeModal}
           onSave={handleSave}
+        />
+      )}
+
+      {groupModalOpen && (
+        <GroupModal
+          group={activeGroup}
+          onClose={closeGroupModal}
+          onCreate={handleCreateGroup}
+          onJoin={handleJoinGroup}
+          onAddMember={(name) => setData((d) => addMember(d, d.activeGroupId, name))}
+          onRemoveMember={(name) => setData((d) => removeMember(d, d.activeGroupId, name))}
         />
       )}
     </div>

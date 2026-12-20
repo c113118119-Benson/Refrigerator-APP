@@ -1,8 +1,11 @@
 import { CATEGORY_ICONS, STORAGE_STYLES, getStatus } from '../utils/constants.js'
 import { displayDate } from '../utils/date.js'
+import { SHARED_OWNER } from '../utils/storage.js'
 
-export default function ItemCard({ item, days, onOpen, onChangeQuantity, onRemove }) {
+export default function ItemCard({ item, days, showOwner = false, onOpen, onChangeQuantity, onRemove }) {
   const status = getStatus(days)
+  // 舊資料或個人冰箱轉成多人群組前新增的物品沒有放入者，視為共用
+  const owner = item.owner || SHARED_OWNER
   const { icon, bg } = CATEGORY_ICONS[item.category] ?? CATEGORY_ICONS['其他']
 
   // 卡片內的按鈕不應觸發開啟編輯視窗
@@ -44,10 +47,18 @@ export default function ItemCard({ item, days, onOpen, onChangeQuantity, onRemov
             </div>
 
             <div className="mt-0.5 flex items-center gap-1.5 text-xs">
-              <span className={`rounded-md px-1.5 py-0.5 font-medium ring-1 ${STORAGE_STYLES[item.storage] ?? ''}`}>
+              <span className={`shrink-0 rounded-md px-1.5 py-0.5 font-medium ring-1 ${STORAGE_STYLES[item.storage] ?? ''}`}>
                 {item.storage}
               </span>
-              <span className="text-slate-400">{displayDate(item.expiryDate)}</span>
+              {showOwner && (
+                <span
+                  className="max-w-[5.5rem] truncate rounded-md bg-violet-50 px-1.5 py-0.5 font-medium text-violet-600 ring-1 ring-violet-200"
+                  title={`放入者：${owner}`}
+                >
+                  👤 {owner}
+                </span>
+              )}
+              <span className="shrink-0 text-slate-400">{displayDate(item.expiryDate)}</span>
             </div>
 
             <div className="mt-1.5 flex items-center justify-between gap-2">

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useDateScan } from '../hooks/useDateScan.js'
 import { CATEGORIES, CATEGORY_ICONS, STORAGES } from '../utils/constants.js'
 import { addDaysFromToday } from '../utils/date.js'
+import { SHARED_OWNER } from '../utils/storage.js'
 
 const EMPTY_FORM = {
   name: '',
@@ -89,11 +90,17 @@ function ScanStatus({ scan }) {
   )
 }
 
-export default function ItemModal({ item, onClose, onSave }) {
+export default function ItemModal({ item, members = [], showOwner = false, onClose, onSave }) {
   const isEdit = Boolean(item)
   const [form, setForm] = useState(() =>
-    item ? { ...EMPTY_FORM, ...item } : { ...EMPTY_FORM, expiryDate: addDaysFromToday(7) },
+    item
+      ? { ...EMPTY_FORM, ...item, owner: item.owner || SHARED_OWNER }
+      : { ...EMPTY_FORM, expiryDate: addDaysFromToday(7), owner: SHARED_OWNER },
   )
+
+  // 放入者選項：共用 + 群組成員；若原本的放入者已被移出群組，仍保留該選項避免資料被改掉
+  const ownerOptions = [SHARED_OWNER, ...members]
+  if (!ownerOptions.includes(form.owner)) ownerOptions.push(form.owner)
   const [errors, setErrors] = useState({})
 
   // 開啟時鎖定背景捲動，並支援 Esc 關閉
@@ -135,7 +142,11 @@ export default function ItemModal({ item, onClose, onSave }) {
     setErrors(nextErrors)
     if (Object.keys(nextErrors).length > 0) return
 
-    onSave({ ...form, name, quantity, note: form.note.trim() })
+    const { owner, ...rest } = form
+    const data = { ...rest, name, quantity, note: form.note.trim() }
+    // 多人群組才寫入放入者；個人冰箱編輯時不動原本的放入者
+    if (showOwner) data.owner = owner
+    onSave(data)
   }
 
   const inputClass =
@@ -190,6 +201,17 @@ export default function ItemModal({ item, onClose, onSave }) {
           <Field label="存放位置">
             <ChipGroup options={STORAGES} value={form.storage} onChange={(v) => update('storage', v)} />
           </Field>
+
+          {showOwner && (
+            <Field label="放入者">
+              <ChipGroup
+                options={ownerOptions}
+                value={form.owner}
+                onChange={(v) => update('owner', v)}
+                renderLabel={(o) => (o === SHARED_OWNER ? `👥 ${o}` : `👤 ${o}`)}
+              />
+            </Field>
+          )}
 
           <Field label="數量" htmlFor="f-qty" error={errors.quantity}>
             <div className="flex w-40 items-center rounded-xl border border-slate-200 bg-slate-50">
