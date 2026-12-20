@@ -98,6 +98,8 @@ function sanitizeGroup(g) {
     inviteCode: typeof g.inviteCode === 'string' ? g.inviteCode : '',
     members: Array.isArray(g.members) ? g.members.filter((m) => typeof m === 'string') : [],
     items: sanitizeItems(g.items),
+    // 雲端群組：本機只是快取，實際資料以 Supabase 為準
+    ...(g.cloud === true ? { cloud: true } : {}),
   }
 }
 

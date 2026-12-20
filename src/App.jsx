@@ -6,7 +6,20 @@ import ItemCard from './components/ItemCard.jsx'
 import ItemModal from './components/ItemModal.jsx'
 import { FILTERS } from './utils/constants.js'
 import { daysUntil } from './utils/date.js'
+import { useCloudSync } from './hooks/useCloudSync.js'
 import {
+  addCloudMember,
+  changeCloudQuantity,
+  createCloudGroup,
+  deleteCloudGroup,
+  deleteCloudItem,
+  fetchCloudGroup,
+  isCloudEnabled,
+  removeCloudMember,
+  upsertCloudItem,
+} from './utils/cloud.js'
+import {
+  addGroup,
   addMember,
   createGroup,
   getActiveGroup,
@@ -34,6 +47,7 @@ export default function App() {
   const activeGroup = getActiveGroup(data)
   const items = activeGroup.items
   const showOwner = isMultiMember(activeGroup)
+  const { notice, clearNotice, sync } = useCloudSync(data, setData)
 
   // 只更新目前群組的物品，其他群組不受影響
   const setItems = useCallback(
@@ -69,20 +83,31 @@ export default function App() {
     return result
   }, [items])
 
-  const removeItem = (id) => setItems((prev) => prev.filter((i) => i.id !== id))
+  // 以下操作都是先更新本機畫面；若目前是雲端群組，再同步寫入 Supabase
+  const removeItem = (id) => {
+    setItems((prev) => prev.filter((i) => i.id !== id))
+    sync(activeGroup, (code) => deleteCloudItem(code, id))
+  }
 
-  const changeQuantity = (id, delta) =>
+  const changeQuantity = (id, delta) => {
     setItems((prev) =>
       prev
         .map((i) => (i.id === id ? { ...i, quantity: i.quantity + delta } : i))
         .filter((i) => i.quantity > 0), // 減到 0 自動刪除
     )
+    // 雲端在資料庫端加減，多人同時操作不會互相覆蓋
+    sync(activeGroup, (code) => changeCloudQuantity(code, id, delta))
+  }
 
-  const handleSave = (data) => {
+  const handleSave = (formData) => {
     if (modal?.item) {
-      setItems((prev) => prev.map((i) => (i.id === modal.item.id ? { ...i, ...data } : i)))
+      const updated = { ...modal.item, ...formData }
+      setItems((prev) => prev.map((i) => (i.id === modal.item.id ? { ...i, ...formData } : i)))
+      sync(activeGroup, (code) => upsertCloudItem(code, updated))
     } else {
-      setItems((prev) => [...prev, { ...data, id: createId() }])
+      const created = { ...formData, id: createId() }
+      setItems((prev) => [...prev, created])
+      sync(activeGroup, (code) => upsertCloudItem(code, created))
     }
     setModal(null)
   }
@@ -90,21 +115,57 @@ export default function App() {
   const closeModal = useCallback(() => setModal(null), [])
   const closeGroupModal = useCallback(() => setGroupModalOpen(false), [])
 
-  // 群組管理：結果需要立即回傳給視窗顯示，因此以目前的 data 計算後再更新
-  const handleCreateGroup = (input) => {
-    const result = createGroup(data, input)
-    setData(result.data)
-    setFilter('全部')
-    return result.group
-  }
+  // ===== 群組管理（結果需要回傳給視窗顯示） =====
 
-  const handleJoinGroup = (code) => {
-    const result = joinGroup(data, code)
-    if (result.data !== data) {
+  /** 已設定 Supabase 時建立雲端群組；未設定時退回只存在本機的群組 */
+  const handleCreateGroup = async (input) => {
+    if (!isCloudEnabled) {
+      const result = createGroup(data, input)
       setData(result.data)
       setFilter('全部')
+      return { group: result.group, cloud: false }
     }
-    return result
+    const group = await createCloudGroup(input)
+    setData((d) => addGroup(d, group))
+    setFilter('全部')
+    return { group, cloud: true }
+  }
+
+  /** 先找本機已加入的群組，找不到再查詢雲端 */
+  const handleJoinGroup = async (code) => {
+    const local = joinGroup(data, code)
+    if (local.status !== 'notFound') {
+      if (local.data !== data) {
+        setData(local.data)
+        setFilter('全部')
+      }
+      return local
+    }
+    if (!isCloudEnabled) return { status: 'notConfigured' }
+
+    const group = await fetchCloudGroup(code)
+    if (!group) return { status: 'notFound' }
+    setData((d) => addGroup(d, group))
+    setFilter('全部')
+    return { status: 'joined', group }
+  }
+
+  const handleAddMember = (name) => {
+    setData((d) => addMember(d, d.activeGroupId, name))
+    sync(activeGroup, (code) => addCloudMember(code, name))
+  }
+
+  const handleRemoveMember = (name) => {
+    setData((d) => removeMember(d, d.activeGroupId, name))
+    sync(activeGroup, (code) => removeCloudMember(code, name))
+  }
+
+  /** leave＝只從這台裝置移除；delete＝雲端群組會從資料庫刪除（所有成員都看不到） */
+  const handleRemoveGroup = async (groupId, mode) => {
+    const group = data.groups.find((g) => g.id === groupId)
+    if (mode === 'delete' && group?.cloud) await deleteCloudGroup(group.inviteCode)
+    setData((d) => removeGroup(d, groupId))
+    setFilter('全部')
   }
 
   return (
@@ -115,7 +176,10 @@ export default function App() {
             <span className="text-2xl" aria-hidden="true">🧊</span>
             <div>
               <h1 className="text-xl font-bold tracking-wide text-slate-800">冰箱效期管家</h1>
-              <p className="text-xs text-slate-400">共 {items.length} 項物品・依到期日排序</p>
+              <p className="text-xs text-slate-400">
+                共 {items.length} 項物品・依到期日排序
+                {activeGroup.cloud && <span className="ml-1 text-sky-500">・☁️ 雲端即時同步</span>}
+              </p>
             </div>
           </div>
 
@@ -130,7 +194,7 @@ export default function App() {
               >
                 {data.groups.map((g) => (
                   <option key={g.id} value={g.id}>
-                    {isMultiMember(g) ? '👥' : '🧊'} {g.name}（{g.members.length} 人）
+                    {g.cloud ? '☁️' : isMultiMember(g) ? '👥' : '🧊'} {g.name}（{g.members.length} 人）
                   </option>
                 ))}
               </select>
@@ -146,6 +210,19 @@ export default function App() {
               👥 群組管理
             </button>
           </div>
+          {notice && (
+            <div
+              role={notice.tone === 'error' ? 'alert' : 'status'}
+              className={`mx-4 mt-2 flex items-start gap-2 rounded-xl px-3 py-2 text-xs font-medium ring-1 ${
+                notice.tone === 'error' ? 'bg-red-50 text-red-700 ring-red-200' : 'bg-sky-50 text-sky-700 ring-sky-200'
+              }`}
+            >
+              <span className="flex-1">{notice.text}</span>
+              <button type="button" onClick={clearNotice} aria-label="關閉提示" className="shrink-0 px-1 text-base leading-none opacity-60">
+                ×
+              </button>
+            </div>
+          )}
           <AlertBanner expiredCount={expiredCount} urgentCount={urgentCount} />
           <CategoryTabs value={filter} onChange={setFilter} counts={counts} />
         </header>
@@ -204,12 +281,9 @@ export default function App() {
           onClose={closeGroupModal}
           onCreate={handleCreateGroup}
           onJoin={handleJoinGroup}
-          onAddMember={(name) => setData((d) => addMember(d, d.activeGroupId, name))}
-          onRemoveMember={(name) => setData((d) => removeMember(d, d.activeGroupId, name))}
-          onRemoveGroup={(groupId) => {
-            setData((d) => removeGroup(d, groupId))
-            setFilter('全部')
-          }}
+          onAddMember={handleAddMember}
+          onRemoveMember={handleRemoveMember}
+          onRemoveGroup={handleRemoveGroup}
         />
       )}
     </div>

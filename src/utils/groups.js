@@ -1,6 +1,6 @@
 // 冰箱群組的資料操作（純函式：傳入舊資料，回傳新資料，不直接修改原物件）
 import {
-  DEMO_GROUP_ID,
+  DEMO_INVITE_CODE,
   PERSONAL_GROUP_ID,
   SHARED_OWNER,
   createDemoGroup,
@@ -58,9 +58,13 @@ export function createGroup(data, { name, members }) {
   return { data: { ...data, groups: [...data.groups, group], activeGroupId: group.id }, group }
 }
 
+/** 邀請碼是否為 6 碼英文數字（忽略大小寫與「-」） */
+export const isValidInviteCode = (code) => normalizeInviteCode(code).length === 6
+
 /**
- * 以邀請碼加入群組（純前端模擬）。
- * status：invalid（格式錯誤）、already（已在該群組）、joined（找到對應群組並切換）、demo（任意 6 碼 → 加入範例共用冰箱）
+ * 先在本機已加入的群組中找邀請碼。
+ * status：invalid（格式錯誤）、already（已在該群組）、joined（找到並切換）、notFound（本機沒有，需查詢雲端）
+ * 展示用的「室友共用」（FRG-8K2）若已被刪除，輸入代碼可重新建立。
  */
 export function joinGroup(data, code) {
   const normalized = normalizeInviteCode(code)
@@ -75,14 +79,24 @@ export function joinGroup(data, code) {
     }
   }
 
-  // 沒有對應的代碼：展示用，加入範例「室友共用」冰箱（若已被刪除則重新建立）
-  let next = data
-  let demo = data.groups.find((g) => g.id === DEMO_GROUP_ID)
-  if (!demo) {
-    demo = createDemoGroup()
-    next = { ...data, groups: [...data.groups, demo] }
+  if (normalized === normalizeInviteCode(DEMO_INVITE_CODE)) {
+    const demo = createDemoGroup()
+    return { data: switchGroup({ ...data, groups: [...data.groups, demo] }, demo.id), status: 'joined', group: demo }
   }
-  return { data: switchGroup(next, demo.id), status: 'demo', group: demo }
+  return { data, status: 'notFound' }
+}
+
+/** 加入（或更新）一個群組並切換過去，用於建立或加入雲端群組 */
+export function addGroup(data, group) {
+  const exists = data.groups.some((g) => g.id === group.id)
+  const groups = exists ? data.groups.map((g) => (g.id === group.id ? group : g)) : [...data.groups, group]
+  return { ...data, groups, activeGroupId: group.id }
+}
+
+/** 用雲端最新資料取代本機快取（不切換群組；本機已退出的群組不會被加回來） */
+export function replaceGroup(data, group) {
+  if (!data.groups.some((g) => g.id === group.id)) return data
+  return updateGroup(data, group.id, () => group)
 }
 
 export function addMember(data, groupId, name) {

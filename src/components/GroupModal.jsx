@@ -4,6 +4,7 @@ import {
   MAX_GROUP_NAME,
   canRemoveGroup,
   isMultiMember,
+  isValidInviteCode,
   parseMemberNames,
   validateMemberName,
 } from '../utils/groups.js'
@@ -93,7 +94,11 @@ function MembersTab({ group, onAddMember, onRemoveMember }) {
       <div>
         <p className="mb-1.5 text-sm font-semibold text-slate-700">目前群組：{group.name}</p>
         <InviteCodeBox code={group.inviteCode} />
-        <p className="mt-1.5 text-xs text-slate-400">把邀請碼傳給室友，對方在「加入群組」輸入即可加入。</p>
+        <p className="mt-1.5 text-xs text-slate-400">
+          {group.cloud
+            ? '☁️ 雲端群組：把邀請碼傳給室友，對方在自己的手機「加入群組」輸入即可即時共用。'
+            : '此群組只存在這台裝置，其他手機無法用邀請碼加入。'}
+        </p>
       </div>
 
       <div>
@@ -150,19 +155,28 @@ function CreateTab({ onCreate }) {
   const [name, setName] = useState('')
   const [membersText, setMembersText] = useState('')
   const [error, setError] = useState('')
-  const [created, setCreated] = useState(null)
+  const [created, setCreated] = useState(null) // { group, cloud }
+  const [submitting, setSubmitting] = useState(false)
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
+    if (submitting) return
     const trimmed = name.trim()
     if (!trimmed) {
       setError('請輸入群組名稱')
       return
     }
     setError('')
-    setCreated(onCreate({ name: trimmed, members: parseMemberNames(membersText) }))
-    setName('')
-    setMembersText('')
+    setSubmitting(true)
+    try {
+      setCreated(await onCreate({ name: trimmed, members: parseMemberNames(membersText) }))
+      setName('')
+      setMembersText('')
+    } catch {
+      setError('建立失敗，請確認網路連線後再試一次')
+    } finally {
+      setSubmitting(false)
+    }
   }
 
   return (
@@ -197,17 +211,19 @@ function CreateTab({ onCreate }) {
           />
           <p className="mt-1 text-xs text-slate-400">以頓號、逗號或空白分隔；不填則只有「我」一位成員。</p>
         </div>
-        <button type="submit" className={`${primaryButton} w-full`}>
-          建立群組
+        <button type="submit" disabled={submitting} className={`${primaryButton} w-full disabled:bg-slate-300 disabled:shadow-none`}>
+          {submitting ? '建立中...' : '建立群組'}
         </button>
       </form>
 
       {created && (
         <div className="space-y-2">
           <Message tone="success">
-            已建立「{created.name}」（{created.members.length} 人），並切換到此群組。
+            {created.cloud ? '☁️ 已在雲端建立' : '已建立'}「{created.group.name}」（{created.group.members.length}{' '}
+            人），並切換到此群組。
           </Message>
-          <InviteCodeBox code={created.inviteCode} />
+          {!created.cloud && <Message tone="info">尚未設定 Supabase，此群組只存在這台裝置。</Message>}
+          <InviteCodeBox code={created.group.inviteCode} />
         </div>
       )}
     </div>
@@ -217,18 +233,34 @@ function CreateTab({ onCreate }) {
 function JoinTab({ onJoin }) {
   const [code, setCode] = useState('')
   const [message, setMessage] = useState(null)
+  const [submitting, setSubmitting] = useState(false)
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
-    const result = onJoin(code)
-    const messages = {
-      invalid: { tone: 'error', text: '邀請碼需為 6 碼英文或數字，例如 FRG-8K2' },
-      already: { tone: 'info', text: `你已經在「${result.group?.name}」群組中` },
-      joined: { tone: 'success', text: `已加入並切換到「${result.group?.name}」` },
-      demo: { tone: 'success', text: `已加入範例共用冰箱「${result.group?.name}」（展示用）` },
+    if (submitting) return
+    if (!isValidInviteCode(code)) {
+      setMessage({ tone: 'error', text: '邀請碼需為 6 碼英文或數字，例如 FRG-8K2' })
+      return
     }
-    setMessage(messages[result.status])
-    if (result.status !== 'invalid') setCode('')
+    setSubmitting(true)
+    setMessage(null)
+    try {
+      const result = await onJoin(code)
+      const name = result.group?.name
+      const messages = {
+        invalid: { tone: 'error', text: '邀請碼需為 6 碼英文或數字，例如 FRG-8K2' },
+        already: { tone: 'info', text: `你已經在「${name}」群組中` },
+        joined: { tone: 'success', text: `已加入並切換到「${name}」${result.group?.cloud ? '（☁️ 雲端即時同步）' : ''}` },
+        notFound: { tone: 'error', text: '查無此邀請碼，請確認代碼是否正確。' },
+        notConfigured: { tone: 'error', text: '尚未設定 Supabase，無法加入其他手機建立的群組。' },
+      }
+      setMessage(messages[result.status])
+      if (result.status === 'joined' || result.status === 'already') setCode('')
+    } catch {
+      setMessage({ tone: 'error', text: '無法連線到雲端，請確認網路連線後再試一次。' })
+    } finally {
+      setSubmitting(false)
+    }
   }
 
   return (
@@ -249,12 +281,12 @@ function JoinTab({ onJoin }) {
             autoComplete="off"
             className={`${inputClass} font-mono tracking-widest`}
           />
-          <button type="submit" className={primaryButton}>
-            加入
+          <button type="submit" disabled={submitting} className={`${primaryButton} disabled:bg-slate-300 disabled:shadow-none`}>
+            {submitting ? '查詢中' : '加入'}
           </button>
         </div>
         <p className="mt-1 text-xs text-slate-400">
-          本版本為純前端展示：輸入已存在的邀請碼會切換到該群組；輸入其他任意 6 碼會加入範例共用冰箱。
+          輸入室友分享的邀請碼，即可載入雲端群組並即時同步。範例群組「室友共用」的代碼為 FRG-8K2（僅存本機）。
         </p>
       </div>
       {message && <Message tone={message.tone}>{message.text}</Message>}
@@ -266,7 +298,10 @@ const REMOVE_ACTIONS = {
   leave: {
     button: '🚪 退出群組',
     buttonClass: 'bg-white text-red-600 ring-1 ring-red-200 active:bg-red-50',
-    description: '從這台裝置移除此群組，之後可再用邀請碼加入。',
+    description: (cloud) =>
+      cloud
+        ? '只從這台裝置移除，其他成員與雲端資料不受影響，之後可再用邀請碼加入。'
+        : '從這台裝置移除此群組。',
     title: (name) => `確定要退出「${name}」嗎？`,
     confirmLabel: '確定退出',
     done: (name) => `已退出「${name}」，並切換回個人冰箱。`,
@@ -274,7 +309,10 @@ const REMOVE_ACTIONS = {
   delete: {
     button: '🗑️ 刪除群組',
     buttonClass: 'bg-red-500 text-white shadow-sm shadow-red-200 active:bg-red-600',
-    description: '永久刪除此群組與裡面所有物品，無法復原。',
+    description: (cloud) =>
+      cloud
+        ? '從雲端永久刪除此群組與所有物品，所有成員都會看不到，無法復原。'
+        : '永久刪除此群組與裡面所有物品，無法復原。',
     title: (name) => `確定要刪除「${name}」嗎？`,
     confirmLabel: '確定刪除',
     done: (name) => `已刪除「${name}」，並切換回個人冰箱。`,
@@ -285,18 +323,31 @@ function LeaveTab({ group, onRemoveGroup }) {
   const [pending, setPending] = useState(null) // 等待確認的動作：leave | delete
   const [doneMessage, setDoneMessage] = useState('')
   const removable = canRemoveGroup(group)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
   const closeConfirm = useCallback(() => setPending(null), [])
 
-  const handleConfirm = () => {
+  const handleConfirm = async () => {
+    if (busy) return
     const action = REMOVE_ACTIONS[pending]
-    setDoneMessage(action.done(group.name))
-    setPending(null)
-    onRemoveGroup(group.id)
+    const name = group.name
+    setBusy(true)
+    setError('')
+    try {
+      await onRemoveGroup(group.id, pending)
+      setDoneMessage(action.done(name))
+    } catch {
+      setError('刪除失敗，請確認網路連線後再試一次。群組資料未被刪除。')
+    } finally {
+      setBusy(false)
+      setPending(null)
+    }
   }
 
   return (
     <div className="space-y-4">
       {doneMessage && <Message tone="success">{doneMessage}</Message>}
+      {error && <Message tone="error">{error}</Message>}
 
       <div className="rounded-xl bg-slate-50 px-4 py-3 ring-1 ring-slate-100">
         <p className="text-xs text-slate-400">目前群組</p>
@@ -318,7 +369,7 @@ function LeaveTab({ group, onRemoveGroup }) {
             >
               {action.button}
             </button>
-            <p className="mt-1 text-xs text-slate-400">{action.description}</p>
+            <p className="mt-1 text-xs text-slate-400">{action.description(group.cloud)}</p>
           </div>
         ))
       ) : (
@@ -328,7 +379,8 @@ function LeaveTab({ group, onRemoveGroup }) {
       {pending && (
         <ConfirmDialog
           title={REMOVE_ACTIONS[pending].title(group.name)}
-          confirmLabel={REMOVE_ACTIONS[pending].confirmLabel}
+          confirmLabel={busy ? '處理中...' : REMOVE_ACTIONS[pending].confirmLabel}
+          busy={busy}
           onConfirm={handleConfirm}
           onCancel={closeConfirm}
           message={
@@ -336,7 +388,7 @@ function LeaveTab({ group, onRemoveGroup }) {
               {group.items.length > 0 && (
                 <p>
                   群組內的 <span className="font-bold text-red-600">{group.items.length} 項物品</span>
-                  會從這台裝置移除。
+                  {pending === 'delete' && group.cloud ? '會從雲端刪除，所有成員都會看不到。' : '會從這台裝置移除。'}
                 </p>
               )}
               <p>{pending === 'delete' ? '刪除後無法復原。' : `之後可用邀請碼 ${group.inviteCode} 重新加入。`}</p>
