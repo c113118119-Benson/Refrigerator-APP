@@ -1,11 +1,19 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { copyText } from '../utils/clipboard.js'
-import { MAX_GROUP_NAME, isMultiMember, parseMemberNames, validateMemberName } from '../utils/groups.js'
+import {
+  MAX_GROUP_NAME,
+  canRemoveGroup,
+  isMultiMember,
+  parseMemberNames,
+  validateMemberName,
+} from '../utils/groups.js'
+import ConfirmDialog from './ConfirmDialog.jsx'
 
 const TABS = [
   { key: 'members', label: '成員管理' },
   { key: 'create', label: '建立新群組' },
   { key: 'join', label: '加入群組' },
+  { key: 'leave', label: '退出／刪除' },
 ]
 
 const inputClass =
@@ -254,7 +262,93 @@ function JoinTab({ onJoin }) {
   )
 }
 
-export default function GroupModal({ group, onClose, onCreate, onJoin, onAddMember, onRemoveMember }) {
+const REMOVE_ACTIONS = {
+  leave: {
+    button: '🚪 退出群組',
+    buttonClass: 'bg-white text-red-600 ring-1 ring-red-200 active:bg-red-50',
+    description: '從這台裝置移除此群組，之後可再用邀請碼加入。',
+    title: (name) => `確定要退出「${name}」嗎？`,
+    confirmLabel: '確定退出',
+    done: (name) => `已退出「${name}」，並切換回個人冰箱。`,
+  },
+  delete: {
+    button: '🗑️ 刪除群組',
+    buttonClass: 'bg-red-500 text-white shadow-sm shadow-red-200 active:bg-red-600',
+    description: '永久刪除此群組與裡面所有物品，無法復原。',
+    title: (name) => `確定要刪除「${name}」嗎？`,
+    confirmLabel: '確定刪除',
+    done: (name) => `已刪除「${name}」，並切換回個人冰箱。`,
+  },
+}
+
+function LeaveTab({ group, onRemoveGroup }) {
+  const [pending, setPending] = useState(null) // 等待確認的動作：leave | delete
+  const [doneMessage, setDoneMessage] = useState('')
+  const removable = canRemoveGroup(group)
+  const closeConfirm = useCallback(() => setPending(null), [])
+
+  const handleConfirm = () => {
+    const action = REMOVE_ACTIONS[pending]
+    setDoneMessage(action.done(group.name))
+    setPending(null)
+    onRemoveGroup(group.id)
+  }
+
+  return (
+    <div className="space-y-4">
+      {doneMessage && <Message tone="success">{doneMessage}</Message>}
+
+      <div className="rounded-xl bg-slate-50 px-4 py-3 ring-1 ring-slate-100">
+        <p className="text-xs text-slate-400">目前群組</p>
+        <p className="font-semibold text-slate-700">
+          {group.name}
+          <span className="ml-2 text-sm font-normal text-slate-500">
+            {group.members.length} 位成員・{group.items.length} 項物品
+          </span>
+        </p>
+      </div>
+
+      {removable ? (
+        Object.entries(REMOVE_ACTIONS).map(([key, action]) => (
+          <div key={key}>
+            <button
+              type="button"
+              onClick={() => setPending(key)}
+              className={`w-full rounded-xl py-3 font-semibold ${action.buttonClass}`}
+            >
+              {action.button}
+            </button>
+            <p className="mt-1 text-xs text-slate-400">{action.description}</p>
+          </div>
+        ))
+      ) : (
+        <Message tone="info">「個人冰箱」是基本群組，無法退出或刪除。如要退出其他群組，請關閉此視窗，從主畫面的群組選單切換過去後再操作。</Message>
+      )}
+
+      {pending && (
+        <ConfirmDialog
+          title={REMOVE_ACTIONS[pending].title(group.name)}
+          confirmLabel={REMOVE_ACTIONS[pending].confirmLabel}
+          onConfirm={handleConfirm}
+          onCancel={closeConfirm}
+          message={
+            <>
+              {group.items.length > 0 && (
+                <p>
+                  群組內的 <span className="font-bold text-red-600">{group.items.length} 項物品</span>
+                  會從這台裝置移除。
+                </p>
+              )}
+              <p>{pending === 'delete' ? '刪除後無法復原。' : `之後可用邀請碼 ${group.inviteCode} 重新加入。`}</p>
+            </>
+          }
+        />
+      )}
+    </div>
+  )
+}
+
+export default function GroupModal({ group, onClose, onCreate, onJoin, onAddMember, onRemoveMember, onRemoveGroup }) {
   const [tab, setTab] = useState('members')
 
   // 開啟時鎖定背景捲動，並支援 Esc 關閉
@@ -311,6 +405,7 @@ export default function GroupModal({ group, onClose, onCreate, onJoin, onAddMemb
           )}
           {tab === 'create' && <CreateTab onCreate={onCreate} />}
           {tab === 'join' && <JoinTab onJoin={onJoin} />}
+          {tab === 'leave' && <LeaveTab group={group} onRemoveGroup={onRemoveGroup} />}
         </div>
       </div>
     </div>

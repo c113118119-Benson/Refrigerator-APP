@@ -12,6 +12,7 @@ import {
   getActiveGroup,
   isMultiMember,
   joinGroup,
+  removeGroup,
   removeMember,
   switchGroup,
   updateGroup,
@@ -205,6 +206,10 @@ export default function App() {
           onJoin={handleJoinGroup}
           onAddMember={(name) => setData((d) => addMember(d, d.activeGroupId, name))}
           onRemoveMember={(name) => setData((d) => removeMember(d, d.activeGroupId, name))}
+          onRemoveGroup={(groupId) => {
+            setData((d) => removeGroup(d, groupId))
+            setFilter('全部')
+          }}
         />
       )}
     </div>

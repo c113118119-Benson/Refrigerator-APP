@@ -1,6 +1,7 @@
 // 冰箱群組的資料操作（純函式：傳入舊資料，回傳新資料，不直接修改原物件）
 import {
   DEMO_GROUP_ID,
+  PERSONAL_GROUP_ID,
   SHARED_OWNER,
   createDemoGroup,
   createId,
@@ -86,6 +87,21 @@ export function joinGroup(data, code) {
 
 export function addMember(data, groupId, name) {
   return updateGroup(data, groupId, (g) => ({ ...g, members: [...g.members, name] }))
+}
+
+/** 個人冰箱是基本群組，不能退出或刪除，確保至少保留一個群組 */
+export const canRemoveGroup = (group) => group.id !== PERSONAL_GROUP_ID
+
+/**
+ * 退出或刪除群組：從這台裝置移除該群組與其物品。
+ * 若移除的是目前群組，切換回個人冰箱。
+ */
+export function removeGroup(data, groupId) {
+  const target = data.groups.find((g) => g.id === groupId)
+  if (!target || !canRemoveGroup(target)) return data
+  const groups = data.groups.filter((g) => g.id !== groupId)
+  const activeGroupId = data.activeGroupId === groupId ? PERSONAL_GROUP_ID : data.activeGroupId
+  return { ...data, groups, activeGroupId: groups.some((g) => g.id === activeGroupId) ? activeGroupId : groups[0].id }
 }
 
 /** 移除成員；不刪除他放入的物品，物品卡片仍會顯示原本的放入者 */
